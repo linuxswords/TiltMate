@@ -6,7 +6,15 @@ const ALPHA = 0.8;
 const FLAT_Z_THRESHOLD = 6.5; // out of ~9.8; phone is flat if |z| exceeds this
 
 export type TiltCallback = (degree: number) => void;
-export type PostureCallback = (posture: 'flat' | 'upright', gravityX: number) => void;
+// flat:     lying on its back (table mode)
+// edge:     standing on its long edge, e.g. on the seesaw (tilt mode)
+// portrait: standing on its short edge / held upright in the hand (table mode)
+export type Posture = 'flat' | 'edge' | 'portrait';
+export type PostureCallback = (posture: Posture, gravityX: number) => void;
+
+// Once on its long edge, stay there until the phone is rotated well past
+// 45° (≈55°), so large seesaw tilts don't flip into portrait.
+const EDGE_HYSTERESIS = 1.4;
 
 // Generic Sensor API types (not in all TS libs)
 interface AccelerometerReading {
@@ -29,8 +37,8 @@ export class TiltSensor {
   private threshold = THRESHOLD_MEDIUM;
   private callback: TiltCallback | null = null;
   private postureCallback: PostureCallback | null = null;
-  private currentPosture: 'flat' | 'upright' = 'upright';
-  private pendingPosture: 'flat' | 'upright' | null = null;
+  private currentPosture: Posture | null = null;
+  private pendingPosture: Posture | null = null;
   private postureTimer = 0;
   private listening = false;
   private permissionGranted = false;
@@ -175,9 +183,19 @@ export class TiltSensor {
       }
     }
 
-    // Posture: phone is flat when Z-axis gravity dominates (debounced)
+    // Posture (debounced): flat when Z-axis gravity dominates; otherwise
+    // decide between long edge (X dominates) and short edge (Y dominates).
+    const absX = Math.abs(this.gravity[0]);
+    const absY = Math.abs(this.gravity[1]);
     const absZ = Math.abs(this.gravity[2]);
-    const detected: 'flat' | 'upright' = absZ > FLAT_Z_THRESHOLD ? 'flat' : 'upright';
+    let detected: Posture;
+    if (absZ > FLAT_Z_THRESHOLD) {
+      detected = 'flat';
+    } else if (this.currentPosture === 'edge') {
+      detected = absY > absX * EDGE_HYSTERESIS ? 'portrait' : 'edge';
+    } else {
+      detected = absX >= absY ? 'edge' : 'portrait';
+    }
     if (detected !== this.currentPosture) {
       if (this.pendingPosture !== detected) {
         this.pendingPosture = detected;

@@ -1,5 +1,5 @@
 import { PlayerClock } from './game/player-clock';
-import { TiltSensor } from './sensor/tilt-sensor';
+import { TiltSensor, type Posture } from './sensor/tilt-sensor';
 import { KeyboardFallback } from './sensor/keyboard-fallback';
 import { TickingSoundManager } from './sound/ticking-sound';
 import { GestureDetector } from './ui/gesture';
@@ -32,7 +32,7 @@ let gameFinished = false;
 let settingsOpen = false;
 const portraitQuery = window.matchMedia('(orientation: portrait)');
 let isTableMode = portraitQuery.matches;
-let sensorFlat = false;
+let sensorPosture: Posture | null = null; // null until the sensor has reported
 let sensorGravityX = 0;
 
 // --- DOM ---
@@ -67,21 +67,23 @@ const leftSideEl = document.getElementById('leftSide')!;
 const rightSideEl = document.getElementById('rightSide')!;
 
 // --- Mode detection ---
-function applyMode(flat: boolean, gravityX = 0) {
-  // A portrait viewport means the phone is held vertically — there's no real
-  // seesaw possible, so use chess-clock (table) tap behavior. The sensor's
-  // flat/upright reading only switches between table and seesaw when the
-  // viewport is landscape.
+function applyMode(posture: Posture | null, gravityX = 0) {
   // Use the media query rather than innerWidth/innerHeight: on Android those
   // can still hold the pre-rotation size when the orientation change fires.
   const viewportIsPortrait = portraitQuery.matches;
-  const tableMode = flat || viewportIsPortrait;
+  // Without a sensor reading, fall back to the viewport orientation.
+  const effective: Posture = posture ?? (viewportIsPortrait ? 'flat' : 'edge');
+
+  // Only a phone standing on its long edge is on the seesaw. The viewport
+  // may still be portrait there (rotation lock), which is handled by rotating
+  // the content below — it must not force table mode.
+  const tableMode = effective !== 'edge';
   const enteringSeesaw = isTableMode && !tableMode;
   isTableMode = tableMode;
   if (enteringSeesaw) syncClockToTilt();
-  gameEl.classList.toggle('flat-mode', flat);
+  gameEl.classList.toggle('flat-mode', tableMode);
 
-  const needsRotation = !flat && viewportIsPortrait;
+  const needsRotation = !tableMode && viewportIsPortrait;
   gameEl.classList.toggle('seesaw-rotated', needsRotation);
   gameEl.classList.toggle('seesaw-rotated-cw', needsRotation && gravityX >= 0);
   gameEl.classList.toggle('seesaw-rotated-ccw', needsRotation && gravityX < 0);
@@ -93,14 +95,14 @@ function applyMode(flat: boolean, gravityX = 0) {
   updateHints();
 }
 
-applyMode(isTableMode);
+applyMode(null);
 
 // Re-apply mode on viewport rotation (sensor handles flat/upright; viewport handles layout)
 function reapplyMode() {
   if (tiltSensor.isAvailable()) {
-    applyMode(sensorFlat, sensorGravityX);
+    applyMode(sensorPosture, sensorGravityX);
   } else {
-    applyMode(portraitQuery.matches);
+    applyMode(null);
   }
 }
 portraitQuery.addEventListener('change', reapplyMode);
@@ -149,9 +151,9 @@ const tiltSensor = new TiltSensor();
 tiltSensor.setSensitivity(prefs.getTiltSensitivity());
 tiltSensor.setCallback(onTilt);
 tiltSensor.setPostureCallback((posture, gravityX) => {
-  sensorFlat = posture === 'flat';
+  sensorPosture = posture;
   sensorGravityX = gravityX;
-  applyMode(sensorFlat, sensorGravityX);
+  applyMode(sensorPosture, sensorGravityX);
 });
 
 if (tiltSensor.isAvailable()) {
@@ -554,7 +556,7 @@ if (new URLSearchParams(location.search).has('debug')) {
     dbg.textContent = [
       `backend ${s.backend}  perm ${s.permission}  listening ${s.listening}  samples ${s.samples}`,
       `gravity x/y/z ${s.gravity}`,
-      `posture ${s.posture}  pending ${s.pending}  sensorFlat ${sensorFlat}`,
+      `posture ${s.posture}  pending ${s.pending}  sensorPosture ${sensorPosture}`,
       `tilt ${s.tiltDeg}°  threshold ${s.threshold}  currentTilt ${currentTiltDegree}`,
       `viewport ${window.innerWidth}x${window.innerHeight}  portraitMQ ${portraitQuery.matches}`,
       `tableMode ${isTableMode}  started ${gameStarted}  finished ${gameFinished}  settings ${settingsOpen}`,
