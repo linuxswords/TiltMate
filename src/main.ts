@@ -30,7 +30,8 @@ let moveCount = 0;
 let gameStarted = false;
 let gameFinished = false;
 let settingsOpen = false;
-let isTableMode = window.matchMedia('(orientation: portrait)').matches;
+const portraitQuery = window.matchMedia('(orientation: portrait)');
+let isTableMode = portraitQuery.matches;
 let sensorFlat = false;
 let sensorGravityX = 0;
 
@@ -71,9 +72,13 @@ function applyMode(flat: boolean, gravityX = 0) {
   // seesaw possible, so use chess-clock (table) tap behavior. The sensor's
   // flat/upright reading only switches between table and seesaw when the
   // viewport is landscape.
-  const viewportIsPortrait = window.innerHeight > window.innerWidth;
+  // Use the media query rather than innerWidth/innerHeight: on Android those
+  // can still hold the pre-rotation size when the orientation change fires.
+  const viewportIsPortrait = portraitQuery.matches;
   const tableMode = flat || viewportIsPortrait;
+  const enteringSeesaw = isTableMode && !tableMode;
   isTableMode = tableMode;
+  if (enteringSeesaw) syncClockToTilt();
   gameEl.classList.toggle('flat-mode', flat);
 
   const needsRotation = !flat && viewportIsPortrait;
@@ -91,13 +96,15 @@ function applyMode(flat: boolean, gravityX = 0) {
 applyMode(isTableMode);
 
 // Re-apply mode on viewport rotation (sensor handles flat/upright; viewport handles layout)
-window.matchMedia('(orientation: portrait)').addEventListener('change', (e) => {
+function reapplyMode() {
   if (tiltSensor.isAvailable()) {
     applyMode(sensorFlat, sensorGravityX);
   } else {
-    applyMode(e.matches);
+    applyMode(portraitQuery.matches);
   }
-});
+}
+portraitQuery.addEventListener('change', reapplyMode);
+window.addEventListener('resize', reapplyMode);
 
 // --- Initialize clocks ---
 function createClocks() {
@@ -205,28 +212,55 @@ function requestFullscreen() {
 // Seesaw mode (landscape)
 // =====================
 
-function onTilt(degree: number) {
-  if (isTableMode) return;
-  if (gameFinished || settingsOpen) return;
+function runningSide(): 'left' | 'right' | null {
+  if (clocks.left.isRunning()) return 'left';
+  if (clocks.right.isRunning()) return 'right';
+  return null;
+}
 
-  if (degree !== 0) {
-    if (currentTiltDegree === 0) {
-      currentTiltDegree = degree;
-      if (!gameStarted) updateColorIndicators(degree);
-    } else if (Math.sign(currentTiltDegree) !== Math.sign(degree)) {
-      currentTiltDegree = degree;
-      if (!gameStarted) {
-        updateColorIndicators(degree);
-      }
-      if (gameStarted) {
-        if (Math.sign(currentTiltDegree) === -1) {
-          toggleSwitch(clocks.left, clocks.right);
-        } else {
-          toggleSwitch(clocks.right, clocks.left);
-        }
-      }
-    }
+function onTilt(degree: number) {
+  if (degree === 0) return;
+
+  // Always track the seesaw position, even in table mode, so switching to
+  // seesaw mid-game starts from the real tilt instead of a stale value.
+  const signChanged = Math.sign(currentTiltDegree) !== Math.sign(degree);
+  currentTiltDegree = degree;
+
+  if (isTableMode || gameFinished || settingsOpen) return;
+
+  if (!gameStarted) {
+    if (signChanged) updateColorIndicators(degree);
+    return;
   }
+
+  // The seesaw position decides whose clock runs. Compare against the clock
+  // that is actually running (not the previous tilt) so a game started in
+  // table mode can't get out of sync. While paused, tilting does nothing.
+  const running = runningSide();
+  if (!running) return;
+  const target = degree < 0 ? 'left' : 'right';
+  if (target === running) return;
+  if (target === 'left') {
+    toggleSwitch(clocks.left, clocks.right);
+  } else {
+    toggleSwitch(clocks.right, clocks.left);
+  }
+}
+
+// Entering seesaw mode mid-game: align the running clock with the current
+// tilt without counting a move or adding an increment.
+function syncClockToTilt() {
+  if (!gameStarted || gameFinished || currentTiltDegree === 0) return;
+  const running = runningSide();
+  if (!running) return;
+  const target = currentTiltDegree < 0 ? 'left' : 'right';
+  if (target === running) return;
+  const [toStart, toPause] = target === 'left'
+    ? [clocks.left, clocks.right]
+    : [clocks.right, clocks.left];
+  toPause.pause();
+  toStart.start();
+  updateClockOpacity();
 }
 
 function onSingleClick() {
