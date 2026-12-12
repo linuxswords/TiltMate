@@ -36,6 +36,22 @@ export class TiltSensor {
   private permissionGranted = false;
   private backend: SensorBackend = 'none';
   private accelerometer: (GenericSensor & AccelerometerReading) | null = null;
+  private lastTiltDeg = 0;
+  private sampleCount = 0;
+
+  getDebugInfo() {
+    return {
+      backend: this.backend,
+      permission: this.permissionGranted,
+      listening: this.listening,
+      samples: this.sampleCount,
+      gravity: this.gravity ? this.gravity.map((v) => v.toFixed(1)).join(' / ') : 'none',
+      posture: this.currentPosture,
+      pending: this.pendingPosture,
+      tiltDeg: this.lastTiltDeg,
+      threshold: this.threshold,
+    };
+  }
 
   constructor() {
     if ('DeviceMotionEvent' in window) {
@@ -149,6 +165,7 @@ export class TiltSensor {
 
   private processSample(x: number, y: number, z: number): void {
     const current: [number, number, number] = [x, y, z];
+    this.sampleCount++;
 
     if (this.gravity === null) {
       this.gravity = [...current];
@@ -178,6 +195,7 @@ export class TiltSensor {
 
     const tilt = Math.atan2(-this.gravity[1], Math.abs(this.gravity[0]));
     const tiltDeg = Math.round((tilt * 180) / Math.PI);
+    this.lastTiltDeg = tiltDeg;
 
     if (Math.abs(tiltDeg) >= this.threshold) {
       this.callback?.(tiltDeg);

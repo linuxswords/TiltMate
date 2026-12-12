@@ -542,6 +542,27 @@ new GestureDetector(gameEl, {
 updateMoveDisplay();
 updateHints();
 
+// --- Debug overlay (add ?debug to the URL) ---
+if (new URLSearchParams(location.search).has('debug')) {
+  const dbg = document.createElement('pre');
+  dbg.style.cssText =
+    'position:fixed;top:0;left:0;z-index:9999;margin:0;padding:6px;font:11px/1.3 monospace;' +
+    'background:rgba(0,0,0,.75);color:#0f0;pointer-events:none;white-space:pre';
+  document.body.appendChild(dbg);
+  setInterval(() => {
+    const s = tiltSensor.getDebugInfo();
+    dbg.textContent = [
+      `backend ${s.backend}  perm ${s.permission}  listening ${s.listening}  samples ${s.samples}`,
+      `gravity x/y/z ${s.gravity}`,
+      `posture ${s.posture}  pending ${s.pending}  sensorFlat ${sensorFlat}`,
+      `tilt ${s.tiltDeg}°  threshold ${s.threshold}  currentTilt ${currentTiltDegree}`,
+      `viewport ${window.innerWidth}x${window.innerHeight}  portraitMQ ${portraitQuery.matches}`,
+      `tableMode ${isTableMode}  started ${gameStarted}  finished ${gameFinished}  settings ${settingsOpen}`,
+      `running ${runningSide()}  moves ${moveCount}`,
+    ].join('\n');
+  }, 200);
+}
+
 // --- First-visit intro ---
 if (!prefs.isIntroSeen()) {
   new IntroView(app, () => {});
