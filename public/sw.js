@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tiltmate-v1';
+const CACHE_NAME = 'tiltmate-v2';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -22,17 +22,38 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+function putInCache(request, response) {
+  if (request.method === 'GET' && response.status === 200) {
+    const clone = response.clone();
+    caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+  }
+  return response;
+}
+
 self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  if (request.method !== 'GET') return;
+
+  const url = new URL(request.url);
+  const immutable =
+    url.origin === self.location.origin &&
+    (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/sounds/'));
+
+  if (immutable) {
+    // Hashed / immutable files: cache-first.
+    event.respondWith(
+      caches.match(request).then(
+        (cached) => cached || fetch(request).then((res) => putInCache(request, res))
+      )
+    );
+    return;
+  }
+
+  // Everything else (index.html, manifest, ...): network-first so new
+  // deployments are picked up, falling back to cache when offline.
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      return cached || fetch(event.request).then((response) => {
-        // Cache successful GET requests
-        if (event.request.method === 'GET' && response.status === 200) {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-        }
-        return response;
-      });
-    })
+    fetch(request)
+      .then((res) => putInCache(request, res))
+      .catch(() => caches.match(request).then((cached) => cached || caches.match('/')))
   );
 });
